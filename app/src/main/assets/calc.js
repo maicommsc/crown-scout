@@ -1,0 +1,110 @@
+(function () {
+  if (window.__scout) return; window.__scout = 1;
+  var A = ['VEL','ACE','AGI','POT','FÔL','PRE','DRI','MAR'];
+  var NOMES = ['VELOCIDADE','ACELERACAO','AGILIDADE','POTENCIA','FOLEGO','PRECISAO','DRIBLE','MARCACAO'];
+  var RAR = ['CRAQUE','ÍDOLO','GÊNIO','FENÔMENO'];
+  var NUC = { GOL:[0,1,2,3,5], ZAG:[7,3,0,1,2], MEI:[5,6,2,0,4], ATA:[5,6,0,1,2] };
+  var TOP = {
+    GOL:{n:'Quique Munoz',r:'FENÔMENO',b:[29.6,29.6,20.9,20,0,29.6,7.9,26.5],i:[14,18,22,4,28,21,8,23]},
+    ZAG:{n:'Enzo Peixoto',r:'GÊNIO',b:[30.6,30.6,28.6,28,26,26.8,26.5,30.6],i:[20,27,23,12,21,9,18,25]},
+    MEI:{n:'Emir Vlašić',r:'GÊNIO',b:[26,26,27.9,22.9,22.4,24.2,29.6,14.6],i:[31,30,22,25,31,28,24,15]}
+  };
+  function pegar(k) { try { return JSON.parse(localStorage.getItem(k)) || {}; } catch (e) { return {}; } }
+  function gravar(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  var mult = Object.assign({'CRAQUE':2.05,'ÍDOLO':2.05,'GÊNIO':2.05,'FENÔMENO':2.05}, pegar('scoutMult'));
+  var salvos = pegar('scoutSalvos');
+  var s = { n:'', b:[0,0,0,0,0,0,0,0], i:[0,0,0,0,0,0,0,0], pos:'GOL', r:'GÊNIO', vs:'', mb:0, mi:0 };
+  function num(v) { return parseFloat(String(v).replace(',', '.')) || 0; }
+  function fmt(v) { return v.toFixed(1).replace('.', ','); }
+  function sinal(v) { return (v >= 0 ? '+' : '') + fmt(v); }
+  function ler() {
+    var t = document.body.innerText.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    var q = 0, antes = s.b.join() + s.i.join();
+    NOMES.forEach(function (nome, k) {
+      for (var p = t.indexOf(nome); p >= 0; p = t.indexOf(nome, p + 1)) {
+        var seg = t.slice(p + nome.length, p + nome.length + 100);
+        var fim = seg.search(new RegExp(NOMES.join('|')));
+        if (fim >= 0) seg = seg.slice(0, fim);
+        var m = seg.match(/BASE\s*(\d+,\d)[\s\S]*?\bIV\s*(\d+)/) || seg.match(/(\d+,\d)\s+\d+,\d\s*DE\s*\d+,\d\s+(\d+)/);
+        if (m) { s.b[k] = num(m[1]); s.i[k] = num(m[2]); q++; break; }
+      }
+    });
+    var h = t.match(/\b(GOL|ZAG|MEI|ATA)\s+(CRAQUE|IDOLO|GENIO|FENOMENO)/);
+    if (h) { s.pos = h[1]; s.r = RAR[['CRAQUE','IDOLO','GENIO','FENOMENO'].indexOf(h[2])]; }
+    if (antes !== s.b.join() + s.i.join()) s.n = '';
+    return q;
+  }
+  function proj(j, mb, mi) { return j.b.map(function (x, k) { return Math.round((x + mb + 18.5 + j.i[k] + mi) * mult[j.r] * 10) / 10; }); }
+  function soma(v, ids) { return ids.reduce(function (t, k) { return t + v[k]; }, 0); }
+  function el(tag, css, txt, pai) {
+    var e = document.createElement(tag); e.style.cssText = css;
+    if (txt != null) e.textContent = txt; if (pai) pai.appendChild(e); return e;
+  }
+  var CAMPO = 'background:#fff;color:#111;border:0;border-radius:6px;padding:8px;font-size:14px;width:100%;box-sizing:border-box';
+  var botao = el('button', 'position:fixed;right:12px;bottom:80px;z-index:2147483647;background:#ffd23f;color:#10231c;border:0;border-radius:24px;padding:12px 18px;font-weight:bold', '👑 Calcular', document.body);
+  var painel = el('div', 'position:fixed;inset:0;z-index:2147483647;background:#10231c;color:#eef5ee;overflow:auto;padding:14px;font:14px sans-serif;display:none', null, document.body);
+  function chip(txt, ativo, fn, pai) {
+    el('button', 'margin:3px;padding:9px 12px;border:0;border-radius:18px;font-size:13px;background:' + (ativo ? '#ffd23f;color:#10231c' : '#28493b;color:#fff'), txt, pai)
+      .onclick = function () { fn(); desenhar(''); };
+  }
+  function grupo(titulo) { el('div', 'margin:12px 0 4px;font-weight:bold', titulo, painel); return el('div', '', null, painel); }
+  function entrada(valor, fn, pai) {
+    var c = el('input', CAMPO, null, pai); c.value = valor; c.onchange = function () { fn(c.value); desenhar(''); };
+  }
+  function grade(cols) { return el('div', 'display:grid;gap:5px;margin:4px 0;align-items:center;grid-template-columns:' + cols, null, painel); }
+  function desenhar(aviso) {
+    var rolagem = painel.scrollTop; painel.textContent = '';
+    chip('✕ Voltar ao jogo', false, function () { painel.style.display = 'none'; }, painel);
+    if (aviso) el('p', 'color:#ffd23f', aviso, painel);
+    var ref = s.vs ? salvos[s.vs] : TOP[s.pos];
+    var v = proj(s, s.mb, s.mi), rv = ref && proj(ref, 0, 0), ids = NUC[s.pos];
+    var card = el('div', 'background:#1d3d31;border-radius:12px;padding:14px;margin:8px 0', null, painel);
+    el('div', 'font-size:26px;font-weight:bold', s.pos + ' ' + fmt(soma(v, ids)), card);
+    el('div', '', ref ? sinal(soma(v, ids) - soma(rv, ids)) + ' contra ' + ref.n : 'Sem Top 1 nesta posição. Salve um jogador para comparar.', card);
+    el('div', 'opacity:.7', 'Soma dos 8: ' + fmt(soma(v, [0,1,2,3,4,5,6,7])), card);
+    var g = grupo('Posição');
+    Object.keys(NUC).forEach(function (x) { chip(x, s.pos === x, function () { s.pos = x; }, g); });
+    g = grupo('Raridade');
+    RAR.forEach(function (x) { chip(x, s.r === x, function () { s.r = x; }, g); });
+    g = grupo('Comparar com');
+    chip('Top 1', !s.vs, function () { s.vs = ''; }, g);
+    Object.keys(salvos).forEach(function (x) { chip(x, s.vs === x, function () { s.vs = x; }, g); });
+    var cols = '40px 1fr 1fr 1fr 1fr';
+    var h = grade(cols); ['','BASE','IV','Teto','Dif.'].forEach(function (x) { el('b', '', x, h); });
+    A.forEach(function (a, k) {
+      var l = grade(cols), d = rv ? v[k] - rv[k] : 0;
+      el('b', '', a, l);
+      entrada(s.b[k], function (x) { s.b[k] = num(x); }, l);
+      entrada(s.i[k], function (x) { s.i[k] = num(x); }, l);
+      el('span', '', fmt(v[k]), l);
+      el('span', 'color:' + (d >= 0 ? '#6ee7a0' : '#ff8a80'), rv ? sinal(d) : '-', l);
+    });
+    grupo('Salvar este jogador (escreva o nome)');
+    entrada(s.n, function (x) { s.n = x.trim(); }, painel);
+    chip('Salvar', false, function () {
+      if (s.n) { salvos[s.n] = { n:s.n, r:s.r, b:s.b.slice(), i:s.i.slice() }; gravar('scoutSalvos', salvos); }
+    }, painel);
+    if (s.vs) chip('Apagar ' + s.vs, false, function () { delete salvos[s.vs]; s.vs = ''; gravar('scoutSalvos', salvos); }, painel);
+    grupo('Ajustes: multiplicador, + BASE, + IV');
+    var aj = grade('1fr 1fr 1fr');
+    entrada(mult[s.r], function (x) { mult[s.r] = num(x); gravar('scoutMult', mult); }, aj);
+    entrada(s.mb, function (x) { s.mb = num(x); }, aj);
+    entrada(s.mi, function (x) { s.mi = num(x); }, aj);
+    el('p', 'opacity:.7', 'Só o ×2,05 do GÊNIO é conhecido. O núcleo de GOL é uma suposição.', painel);
+    painel.scrollTop = rolagem;
+  }
+  function abrir(q) {
+    painel.style.display = 'block'; painel.scrollTop = 0;
+    desenhar(q === 8 ? '' : 'Li ' + q + ' de 8 atributos. Confira os campos.');
+  }
+  botao.onclick = function () { abrir(ler()); };
+  var ultimo = '';
+  document.addEventListener('click', function (e) {
+    if (painel.contains(e.target) || e.target === botao) return;
+    setTimeout(function () {
+      if (ler() !== 8) return;
+      var chave = s.b.join() + s.i.join();
+      if (chave !== ultimo) { ultimo = chave; abrir(8); }
+    }, 800);
+  }, true);
+})();
