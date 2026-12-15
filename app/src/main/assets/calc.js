@@ -5,7 +5,7 @@
   var RAR = ['CRAQUE','ÍDOLO','GÊNIO','FENÔMENO'];
   var NUC = { GOL:[0,1,2,3,5], ZAG:[7,3,0,1,2], MEI:[5,6,2,0,4], ATA:[5,6,0,1,2] };
   var TOP = {
-    GOL:{n:'Quique Munoz',r:'FENÔMENO',b:[29.6,29.6,20.9,20,0,29.6,7.9,26.5],i:[14,18,22,4,28,21,8,23]},
+    GOL:{n:'Quique Muñoz',r:'FENÔMENO',b:[29.6,29.6,20.9,20,0,29.6,7.9,26.5],i:[14,18,22,4,28,21,8,23]},
     ZAG:{n:'Enzo Peixoto',r:'GÊNIO',b:[30.6,30.6,28.6,28,26,26.8,26.5,30.6],i:[20,27,23,12,21,9,18,25]},
     MEI:{n:'Emir Vlašić',r:'GÊNIO',b:[26,26,27.9,22.9,22.4,24.2,29.6,14.6],i:[31,30,22,25,31,28,24,15]}
   };
@@ -14,47 +14,78 @@
   var mult = Object.assign({'CRAQUE':2.05,'ÍDOLO':2.05,'GÊNIO':2.05,'FENÔMENO':2.05}, pegar('scoutMult'));
   var salvos = pegar('scoutSalvos');
   var s = { n:'', b:[0,0,0,0,0,0,0,0], i:[0,0,0,0,0,0,0,0], pos:'GOL', r:'GÊNIO', vs:'', mb:0, mi:0, lido:false };
-  var cache = {}, buscando = {};
+  var esperando = false, guardado = null, cache = {}, buscando = {};
   function num(v) { return parseFloat(String(v).replace(',', '.')) || 0; }
   function fmt(v) { return v.toFixed(1).replace('.', ','); }
   function sinal(v) { return (v >= 0 ? '+' : '') + fmt(v); }
 
-  function textosDoc() {
-    var t = document.body.innerText;
-    document.querySelectorAll('iframe').forEach(function (f) {
-      if (f.getAttribute('data-scout')) return;
-      try { t += '\n' + f.contentDocument.body.innerText; } catch (e) {}
-    });
-    return t;
+  function nomeDe(cru) {
+    var L = cru.split('\n').map(function (x) { return x.trim(); }).filter(Boolean), k, ate = L.length;
+    for (k = 0; k < L.length; k++) if (/^ATRIBUTOS$/i.test(L[k])) { ate = k; break; }
+    var par = -1;
+    for (k = 0; k < ate - 1; k++)
+      if (/^(GOL|ZAG|MEI|ATA)$/i.test(L[k]) && /^(CRAQUE|ÍDOLO|IDOLO|GÊNIO|GENIO|FENÔMENO|FENOMENO)$/i.test(L[k + 1])) par = k;
+    if (par < 0) return '';
+    var PROIB = /^(OVR|OVERALL|FICHA|HABILIDADES|COMPARTILHAR|COMPARTILHAR ATLETA|TREINO.*|SITUA.*|DISPENSA|TITULAR|EM ASCENS.*|NV\s*\d+|\d+\s*ANOS?|ONDE ELE.*|ATRIBUTOS|CLUBE|MARCA)$/i;
+    var PALAVRAS = /^(GOL|ZAG|MEI|ATA|CRAQUE|ÍDOLO|IDOLO|GÊNIO|GENIO|FENÔMENO|FENOMENO)$/i;
+    function bom(x) {
+      return x && x.length < 32 && x.replace(/[^A-Za-zÀ-ÿ]/g, '').length >= 3 && !/\d/.test(x) && !PROIB.test(x) && !PALAVRAS.test(x);
+    }
+    var nome = '';
+    for (k = par - 1; k >= Math.max(0, par - 5) && !nome; k--) if (bom(L[k])) nome = L[k];
+    for (k = par + 2; k < Math.min(L.length, par + 8) && !nome; k++) if (bom(L[k])) nome = L[k];
+    if (nome && nome === nome.toUpperCase())
+      nome = nome.toLowerCase().replace(/(^|\s)([a-zà-ÿ])/g, function (m, a, b) { return a + b.toUpperCase(); });
+    return nome;
+  }
+  function parse(cru) {
+    var t = cru.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    var r = { q:0, b:[], i:[], n:nomeDe(cru) };
+    var b = [], iv = [], m, re = /\bBASE\b([\s\S]{0,400}?)\bTREINO\b/g;
+    while ((m = re.exec(t))) (m[1].match(/\d+,\d/g) || []).forEach(function (x) { b.push(num(x)); });
+    re = /\bIV\b([\s\S]{0,200}?)\bHAB\b/g;
+    while ((m = re.exec(t))) (m[1].match(/\d+/g) || []).forEach(function (x) { iv.push(num(x)); });
+    if (b.length >= 8 && iv.length >= 8) { r.b = b.slice(-8); r.i = iv.slice(-8); r.q = 8; }
+    else {
+      NOMES.forEach(function (nome, k) {
+        for (var p = t.indexOf(nome); p >= 0; p = t.indexOf(nome, p + 1)) {
+          var seg = t.slice(p + nome.length, p + nome.length + 100);
+          var fim = seg.search(new RegExp(NOMES.join('|')));
+          if (fim >= 0) seg = seg.slice(0, fim);
+          var x = seg.match(/BASE\s*(\d+,\d)[\s\S]*?\bIV\s*(\d+)/) || seg.match(/(\d+,\d)\s+\d+,\d\s*DE\s*\d+,\d\s+(\d+)/);
+          if (x) { r.b[k] = num(x[1]); r.i[k] = num(x[2]); r.q++; break; }
+        }
+      });
+    }
+    var h, rh = /\b(GOL|ZAG|MEI|ATA)\s+(CRAQUE|IDOLO|GENIO|FENOMENO)/g;
+    while ((h = rh.exec(t))) { r.pos = h[1]; r.r = RAR[['CRAQUE','IDOLO','GENIO','FENOMENO'].indexOf(h[2])]; }
+    return r;
   }
   function achaLink(cru) {
     var m = cru.match(/crownleague\.online\/atleta\/[A-Za-z0-9_-]+/);
     return m ? 'https://' + m[0] : '';
   }
-  function nomeDe(cru) {
-    var L = cru.split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
-    var PROIBIDO = /COMPARTILHAR|ATRIBUTOS|MELHOR|FICHA|HABILIDADES|TITULAR|DISPENSA|SITUA|CLUBE|MARCA|PERFIL|EQUIPAMENTO|NOTA POR/i;
-    for (var k = 1; k < L.length; k++) {
-      if (/^(GOL|ZAG|MEI|ATA)$/i.test(L[k]) && !/^(GOL|ZAG|MEI|ATA)$/i.test(L[k - 1]) &&
-          L[k - 1].length < 40 && /[A-Za-zÀ-ÿ]{3}/.test(L[k - 1]) && !PROIBIDO.test(L[k - 1])) return L[k - 1];
-    }
-    return '';
-  }
-  function parse(cru) {
-    var t = cru.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
-    var r = { q:0, b:[], i:[] };
-    NOMES.forEach(function (nome, k) {
-      for (var p = t.indexOf(nome); p >= 0; p = t.indexOf(nome, p + 1)) {
-        var seg = t.slice(p + nome.length, p + nome.length + 100);
-        var fim = seg.search(new RegExp(NOMES.join('|')));
-        if (fim >= 0) seg = seg.slice(0, fim);
-        var m = seg.match(/BASE\s*(\d+,\d)[\s\S]*?\bIV\s*(\d+)/) || seg.match(/(\d+,\d)\s+\d+,\d\s*DE\s*\d+,\d\s+(\d+)/);
-        if (m) { r.b[k] = num(m[1]); r.i[k] = num(m[2]); r.q++; break; }
+  function carregar(url) {
+    if (buscando[url]) return;
+    buscando[url] = 1;
+    var f = document.createElement('iframe');
+    f.style.cssText = 'position:fixed;left:0;top:0;width:420px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1';
+    f.src = url; document.body.appendChild(f);
+    var tent = 0, iv = setInterval(function () {
+      tent++;
+      var r = null;
+      try { r = parse(f.contentDocument.body.innerText); } catch (e) {}
+      if ((r && r.q === 8) || tent > 16) {
+        clearInterval(iv); f.remove(); delete buscando[url];
+        if (r && r.q === 8) cache[url] = r;
       }
-    });
-    var h = t.match(/\b(GOL|ZAG|MEI|ATA)\s+(CRAQUE|IDOLO|GENIO|FENOMENO)/);
-    if (h) { r.pos = h[1]; r.r = RAR[['CRAQUE','IDOLO','GENIO','FENOMENO'].indexOf(h[2])]; }
-    r.n = nomeDe(cru);
+    }, 700);
+  }
+  function atual() {
+    var cru = document.body.innerText, r = parse(cru);
+    if (r.q === 8) return r;
+    var u = achaLink(cru);
+    if (u) { if (cache[u]) return cache[u]; carregar(u); }
     return r;
   }
   function aplicar(r) {
@@ -63,38 +94,17 @@
     if (r.b.join() + r.i.join() !== s.b.join() + s.i.join()) s.n = r.n || '';
     s.b = r.b.slice(); s.i = r.i.slice(); s.lido = true;
   }
-  function carregar(url) {
-    if (buscando[url]) return;
-    buscando[url] = 1;
-    var f = document.createElement('iframe');
-    f.setAttribute('data-scout', '1');
-    f.style.cssText = 'position:fixed;left:0;top:0;width:420px;height:900px;border:0;opacity:0;pointer-events:none;z-index:-1';
-    f.src = url; document.body.appendChild(f);
-    var tent = 0;
-    var iv = setInterval(function () {
-      tent++;
-      var r = null;
-      try { r = parse(f.contentDocument.body.innerText); } catch (e) {}
-      if ((r && r.q === 8) || tent > 14) {
-        clearInterval(iv); f.remove(); delete buscando[url];
-        if (r && r.q === 8) cache[url] = r;
-      }
-    }, 700);
-  }
-  function atual() {
-    var cru = textosDoc(), r = parse(cru);
-    if (r.q === 8) return r;
-    var u = achaLink(cru);
-    if (u) { if (cache[u]) return cache[u]; carregar(u); }
-    return r;
-  }
   function diag() {
-    var cru = textosDoc();
-    return 'Diagnóstico: texto lido ' + cru.length + ' caracteres · tem BASE: ' + (/BASE/i.test(cru) ? 'sim' : 'não') +
-      ' · link do atleta: ' + (achaLink(cru) ? 'sim' : 'não') + ' · iframes: ' + document.querySelectorAll('iframe').length +
-      ' · canvas: ' + document.querySelectorAll('canvas').length;
+    var cru = document.body.innerText, p = cru.toUpperCase().indexOf('BASE');
+    return 'Diagnóstico: ' + cru.length + ' caracteres; BASE ' + (p >= 0 ? 'achado' : 'não achado') +
+      '; link do atleta ' + (achaLink(cru) ? 'sim' : 'não') + '; canvas ' + document.querySelectorAll('canvas').length +
+      '. Trecho: ' + (p >= 0 ? cru.slice(Math.max(0, p - 40), p + 260).replace(/\n/g, ' ¶ ') : '-');
   }
-
+  function refOf() {
+    if (!s.vs) return TOP[s.pos];
+    if (s.vs.indexOf('TOP:') === 0) return TOP[s.vs.slice(4)];
+    return salvos[s.vs];
+  }
   function proj(j, mb, mi) { return j.b.map(function (x, k) { return Math.round((x + mb + 18.5 + j.i[k] + mi) * mult[j.r] * 10) / 10; }); }
   function soma(v, ids) { return ids.reduce(function (t, k) { return t + v[k]; }, 0); }
   function el(tag, css, txt, pai) {
@@ -116,7 +126,7 @@
   }
   function mostrarBarra() {
     barra.textContent = '';
-    var v = proj(s, 0, 0), ids = NUC[s.pos], ref = s.vs ? salvos[s.vs] : null;
+    var v = proj(s, 0, 0), ids = NUC[s.pos], ref = refOf();
     var txt = (s.n || 'Atleta') + ' · ' + s.pos + ' · núcleo ' + fmt(soma(v, ids));
     if (ref) txt += ' (' + sinal(soma(v, ids) - soma(proj(ref, 0, 0), ids)) + ' vs ' + ref.n + ')';
     el('div', 'font-weight:bold;margin-bottom:6px', txt, barra);
@@ -124,6 +134,23 @@
     btn('Fixar p/ comparar', function () { fixar(); mostrarBarra(); }, barra);
     btn('✕', function () { barra.style.display = 'none'; }, barra);
     barra.style.display = 'block';
+  }
+  function mostrarEspera() {
+    barra.textContent = '';
+    el('div', 'font-weight:bold;margin-bottom:6px', 'Abra a ficha de quem você quer comparar (ou toque em COMPARTILHAR).', barra);
+    btn('Cancelar', function () { esperando = false; guardado = null; barra.style.display = 'none'; }, barra);
+    barra.style.display = 'block';
+  }
+  function escolherRef(r) {
+    var nome = r.n || 'Jogador ' + (Object.keys(salvos).length + 1);
+    salvos[nome] = { n:nome, r:r.r || 'GÊNIO', b:r.b.slice(), i:r.i.slice() };
+    gravar('scoutSalvos', salvos);
+    Object.assign(s, guardado); s.vs = nome;
+    esperando = false; guardado = null; barra.style.display = 'none';
+    abrir('Comparando com ' + nome + '.');
+  }
+  function outroJogador(r) {
+    return esperando && guardado && r.q === 8 && r.b.join() + r.i.join() !== guardado.b.join() + guardado.i.join();
   }
 
   function chip(txt, ativo, fn, pai) {
@@ -139,15 +166,21 @@
     var rolagem = painel.scrollTop; painel.textContent = '';
     chip('✕ Voltar ao jogo', false, function () { painel.style.display = 'none'; }, painel);
     if (aviso) el('p', 'color:#ffd23f', aviso, painel);
-    var ref = s.vs ? salvos[s.vs] : TOP[s.pos];
+    var ref = refOf();
     var v = proj(s, s.mb, s.mi), rv = ref && proj(ref, 0, 0), ids = NUC[s.pos];
     var card = el('div', 'background:#1d3d31;border-radius:12px;padding:14px;margin:8px 0', null, painel);
     el('div', 'font-size:22px;font-weight:bold', (s.n || 'Atleta') + ' · ' + s.pos + ' ' + fmt(soma(v, ids)), card);
-    el('div', '', ref ? sinal(soma(v, ids) - soma(rv, ids)) + ' contra ' + ref.n : 'Sem Top 1 nesta posição. Fixe um jogador para comparar.', card);
+    el('div', '', ref ? sinal(soma(v, ids) - soma(rv, ids)) + ' contra ' + ref.n + ' (' + fmt(soma(rv, ids)) + ')' : 'Escolha com quem comparar.', card);
     el('div', 'opacity:.7', 'Soma dos 8: ' + fmt(soma(v, [0,1,2,3,4,5,6,7])), card);
     var g = grupo('Comparar com');
-    chip('Top 1', !s.vs, function () { s.vs = ''; }, g);
+    ['GOL','ZAG','MEI'].forEach(function (p) {
+      chip('Top 1 ' + p, s.vs === 'TOP:' + p || (!s.vs && s.pos === p), function () { s.vs = 'TOP:' + p; }, g);
+    });
     Object.keys(salvos).forEach(function (x) { chip(x, s.vs === x, function () { s.vs = x; }, g); });
+    btn('➕ Escolher outro jogador', function () {
+      guardado = { n:s.n, r:s.r, pos:s.pos, b:s.b.slice(), i:s.i.slice(), mb:s.mb, mi:s.mi };
+      esperando = true; painel.style.display = 'none'; mostrarEspera();
+    }, g);
     g = grupo('Posição');
     Object.keys(NUC).forEach(function (x) { chip(x, s.pos === x, function () { s.pos = x; }, g); });
     g = grupo('Raridade');
@@ -165,7 +198,7 @@
     grupo('Nome (para salvar)');
     entrada(s.n, function (x) { s.n = x.trim(); }, painel);
     chip('Salvar este jogador', false, function () { if (s.n) fixar(); }, painel);
-    if (s.vs) chip('Apagar ' + s.vs, false, function () { delete salvos[s.vs]; s.vs = ''; gravar('scoutSalvos', salvos); }, painel);
+    if (s.vs && s.vs.indexOf('TOP:') !== 0) chip('Apagar ' + s.vs, false, function () { delete salvos[s.vs]; s.vs = ''; gravar('scoutSalvos', salvos); }, painel);
     grupo('Ajustes: multiplicador, + BASE, + IV');
     var aj = grade('1fr 1fr 1fr');
     entrada(mult[s.r], function (x) { mult[s.r] = num(x); gravar('scoutMult', mult); }, aj);
@@ -174,22 +207,25 @@
     el('p', 'opacity:.7', 'Só o ×2,05 do GÊNIO é conhecido. O núcleo de GOL é uma suposição.', painel);
     painel.scrollTop = rolagem;
   }
-  function abrir(aviso) {
-    painel.style.display = 'block'; painel.scrollTop = 0;
-    desenhar(aviso);
+  function abrir(aviso) { painel.style.display = 'block'; painel.scrollTop = 0; desenhar(aviso); }
+  function tratar(r) {
+    if (outroJogador(r)) { escolherRef(r); return true; }
+    if (r.q === 8) { aplicar(r); abrir(''); return true; }
+    return false;
   }
+
   botao.onclick = function () {
     barra.style.display = 'none';
-    var r = atual();
-    if (r.q === 8) { aplicar(r); abrir(''); return; }
+    if (tratar(atual())) return;
     abrir('Lendo a ficha...');
     var tent = 0, iv = setInterval(function () {
       tent++;
-      var x = atual();
-      if (x.q === 8) { clearInterval(iv); aplicar(x); desenhar(''); }
-      else if (tent > 14) {
+      var r = atual();
+      if (r.q === 8) { clearInterval(iv); tratar(r); }
+      else if (tent > 16) {
         clearInterval(iv);
-        desenhar((s.lido ? 'Não achei uma ficha nova. Mostrando o último jogador lido. ' : 'Não achei BASE e IV. No jogo, abra o atleta, toque em COMPARTILHAR e depois em Calcular. ') + diag());
+        desenhar(s.lido ? 'Não achei uma ficha nova. Mostrando o último jogador lido.' :
+          'Não achei BASE e IV. Abra o atleta (ou toque em COMPARTILHAR). ' + diag());
       }
     }, 700);
   };
@@ -198,8 +234,11 @@
   setInterval(function () {
     if (painel.style.display === 'block') return;
     var r = atual();
-    if (r.q !== 8) { ultimo = ''; barra.style.display = 'none'; return; }
+    if (r.q !== 8) { ultimo = ''; if (!esperando) barra.style.display = 'none'; return; }
     var chave = r.b.join() + r.i.join();
-    if (chave !== ultimo) { ultimo = chave; aplicar(r); mostrarBarra(); }
+    if (chave === ultimo) return;
+    ultimo = chave;
+    if (outroJogador(r)) { escolherRef(r); return; }
+    aplicar(r); mostrarBarra();
   }, 1500);
 })();
