@@ -3,6 +3,7 @@
   var A = ['VEL','ACE','AGI','POT','FÔL','PRE','DRI','MAR'];
   var NOMES = ['VELOCIDADE','ACELERACAO','AGILIDADE','POTENCIA','FOLEGO','PRECISAO','DRIBLE','MARCACAO'];
   var RAR = ['CRAQUE','ÍDOLO','GÊNIO','FENÔMENO'];
+  var RAR_N = ['CRAQUE','IDOLO','GENIO','FENOMENO'];
   var NUC = { GOL:[0,1,2,3,5], ZAG:[7,3,0,1,2], MEI:[5,6,2,0,4], ATA:[5,6,0,1,2] };
   var TOP = {
     GOL:{n:'Quique Muñoz',r:'FENÔMENO',b:[29.6,29.6,20.9,20,0,29.6,7.9,26.5],i:[14,18,22,4,28,21,8,23]},
@@ -14,11 +15,88 @@
   var mult = Object.assign({'CRAQUE':2.05,'ÍDOLO':2.05,'GÊNIO':2.05,'FENÔMENO':2.05}, pegar('scoutMult'));
   var salvos = pegar('scoutSalvos');
   var s = { n:'', b:[0,0,0,0,0,0,0,0], i:[0,0,0,0,0,0,0,0], pos:'GOL', r:'GÊNIO', vs:'', mb:0, mi:0, lido:false };
-  var esperando = false, guardado = null, cache = {}, emCurso = {}, tentou = {}, info = {}, amostra = {};
+  var esperando = false, guardado = null, cache = {}, emCurso = {}, tentou = {}, info = {}, amostra = {}, sonda = {};
+  var CANV = [], nChamadas = 0;
   function num(v) { return parseFloat(String(v).replace(',', '.')) || 0; }
   function fmt(v) { return v.toFixed(1).replace('.', ','); }
   function sinal(v) { return (v >= 0 ? '+' : '') + fmt(v); }
+  function norm(t) { return String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim(); }
 
+  /* Captura os textos que o jogo desenha nos canvas (o cartão de Compartilhar) */
+  function reg(ctx, t, x, y) {
+    var c = ctx.canvas;
+    if (!c || !String(t).trim()) return;
+    var X = x, Y = y;
+    try { var m = ctx.getTransform(); X = m.a * x + m.c * y + m.e; Y = m.b * x + m.d * y + m.f; } catch (e) {}
+    if (!c.__scM) c.__scM = {};
+    if (Object.keys(c.__scM).length > 900) c.__scM = {};
+    c.__scT = Date.now();
+    c.__scM[Math.round(X / 3) + '|' + Math.round(Y / 3)] = { t:String(t), x:X, y:Y };
+    if (CANV.indexOf(c) < 0) { CANV.push(c); if (CANV.length > 12) CANV.shift(); }
+    nChamadas++;
+  }
+  function gancho(P) {
+    if (!P || !P.fillText || P.__scG) return;
+    P.__scG = 1;
+    var orig = P.fillText;
+    P.fillText = function (t, x, y) {
+      try { reg(this, t, x, y); } catch (e) {}
+      return orig.apply(this, arguments);
+    };
+  }
+  gancho(window.CanvasRenderingContext2D && CanvasRenderingContext2D.prototype);
+  gancho(window.OffscreenCanvasRenderingContext2D && OffscreenCanvasRenderingContext2D.prototype);
+
+  /* Uma linha de atributo: ... BASE  TREINO de MAX  IV  HAB ... */
+  function linha(str) {
+    var t = norm(str), d = [], m, re = /\d+[.,]\d/g;
+    while ((m = re.exec(t))) d.push({ v:m[0], e:m.index + m[0].length });
+    if (d.length < 2) return null;
+    var rest;
+    if (d.length >= 3) rest = t.slice(d[2].e);
+    else rest = t.slice(d[1].e).replace(/^\s*DE\s*\d+/, '');
+    var mi = rest.match(/(?:^|[^+\d.,])(\d{1,2})(?![\d.,])/);
+    if (!mi) return null;
+    return { b:num(d[0].v), i:num(mi[1]) };
+  }
+  function dosCanvas(c) {
+    var M = c.__scM;
+    if (!M) return null;
+    var a = Object.keys(M).map(function (k) { return M[k]; });
+    var r = { q:0, b:[], i:[], n:'', rows:[] }, nomes = [], j;
+    NOMES.forEach(function (nm, k) {
+      nomes[k] = a.filter(function (e) { return norm(e.t) === nm; }).sort(function (p, q) { return p.y - q.y; })[0] || null;
+    });
+    var ys = nomes.filter(Boolean).map(function (e) { return e.y; }).sort(function (p, q) { return p - q; });
+    var gap = 1e9;
+    for (j = 1; j < ys.length; j++) if (ys[j] - ys[j - 1] > 1 && ys[j] - ys[j - 1] < gap) gap = ys[j] - ys[j - 1];
+    if (gap === 1e9) return r;
+    var tol = gap * 0.45;
+    NOMES.forEach(function (nm, k) {
+      var ne = nomes[k]; if (!ne) return;
+      var row = a.filter(function (e) { return e !== ne && Math.abs(e.y - ne.y) <= tol && e.x > ne.x; })
+        .sort(function (p, q) { return p.x - q.x; });
+      var str = row.map(function (e) { return e.t; }).join(' ');
+      r.rows.push(A[k] + ': ' + str);
+      var x = linha(str);
+      if (x) { r.b[k] = x.b; r.i[k] = x.i; r.q++; }
+    });
+    var ra = a.filter(function (e) { return RAR_N.indexOf(norm(e.t)) >= 0; });
+    ra.some(function (e) {
+      var ps = a.filter(function (p) { return /^(GOL|ZAG|MEI|ATA)$/.test(norm(p.t)) && Math.abs(p.y - e.y) <= tol && p.x < e.x; })
+        .sort(function (p, q) { return q.x - p.x; });
+      if (ps.length) { r.pos = norm(ps[0].t); r.r = RAR[RAR_N.indexOf(norm(e.t))]; return true; }
+    });
+    if (!r.r && ra.length) r.r = RAR[RAR_N.indexOf(norm(ra[0].t))];
+    var nc = a.filter(function (e) {
+      var t = e.t.trim();
+      return t.length >= 3 && t.length <= 32 && /[a-zà-ÿ]/.test(t) && !/\d/.test(t) && !/[\/:]/.test(t);
+    }).sort(function (p, q) { return p.y - q.y; });
+    if (nc.length) r.n = nc[0].t.trim();
+    return r;
+  }
+
+  /* Leitura por texto da tela (plano B) */
   function nomeDe(cru) {
     var L = cru.split('\n').map(function (x) { return x.trim(); }).filter(Boolean), k, ate = L.length;
     for (k = 0; k < L.length; k++) if (/^ATRIBUTOS$/i.test(L[k])) { ate = k; break; }
@@ -52,17 +130,16 @@
     else {
       NOMES.forEach(function (nome, k) {
         for (var p = t.indexOf(nome); p >= 0; p = t.indexOf(nome, p + 1)) {
-          var seg = t.slice(p + nome.length, p + nome.length + 140);
+          var seg = t.slice(p + nome.length, p + nome.length + 200);
           var fim = seg.search(new RegExp(NOMES.join('|')));
           if (fim >= 0) seg = seg.slice(0, fim);
-          var x = seg.match(/BASE\s*(\d+,\d)[\s\S]*?\bIV\s*(\d+)/) ||
-                  seg.match(/(\d+[.,]\d)\s+\d+[.,]\d\s*DE\s*\d+[.,]\d[^\d\n]{0,3}(\d+)/);
-          if (x) { r.b[k] = num(x[1]); r.i[k] = num(x[2]); r.q++; break; }
+          var x = linha(seg);
+          if (x) { r.b[k] = x.b; r.i[k] = x.i; r.q++; break; }
         }
       });
     }
     var h, rh = /\b(GOL|ZAG|MEI|ATA)\s+(CRAQUE|IDOLO|GENIO|FENOMENO)/g;
-    while ((h = rh.exec(t))) { r.pos = h[1]; r.r = RAR[['CRAQUE','IDOLO','GENIO','FENOMENO'].indexOf(h[2])]; }
+    while ((h = rh.exec(t))) { r.pos = h[1]; r.r = RAR[RAR_N.indexOf(h[2])]; }
     return r;
   }
   function achaLink(cru) {
@@ -80,8 +157,10 @@
       var txt = h.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ')
         .replace(/<[^>]+>/g, '\n').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ');
       var r = parse(txt);
-      info[url] += ' · ' + h.length + ' bytes · BASE ' + (/BASE/i.test(txt) ? 'sim' : 'não') + ' · lidos ' + r.q + '/8';
-      amostra[url] = txt.replace(/\s+/g, ' ').trim().slice(0, 300);
+      info[url] += ' · ' + h.length + ' bytes · lidos ' + r.q + '/8';
+      var k = h.search(/"(iv|ivs|base|bases)\w*"\s*:/i);
+      sonda[url] = k >= 0 ? h.slice(Math.max(0, k - 60), k + 220) : 'sem chaves iv/base';
+      amostra[url] = txt.replace(/\s+/g, ' ').trim().slice(0, 200);
       if (r.q === 8) cache[url] = r;
       delete emCurso[url];
     }).catch(function (e) {
@@ -95,19 +174,44 @@
     els.forEach(function (e, k) { e.style.display = old[k]; });
     return t;
   }
-  function atual() {
-    var cru = lerTexto(), r = parse(cru);
-    if (r.q === 8) return r;
+  function atual(livre) {
+    var cru = lerTexto(), best = null;
+    CANV.slice().sort(function (p, q) { return (q.__scT || 0) - (p.__scT || 0); }).some(function (c) {
+      var r = dosCanvas(c);
+      if (r && r.q === 8) { best = r; return true; }
+    });
+    if (best && (livre || /COMPARTILHAR ATLETA/i.test(cru))) return best;
+    var r2 = parse(cru);
+    if (r2.q === 8) return r2;
     var u = achaLink(cru);
     if (u) { if (cache[u]) return cache[u]; buscar(u, false); }
-    return r;
+    return r2;
   }
   function diag() {
-    var cru = lerTexto(), u = achaLink(cru), p = cru.toUpperCase().indexOf('BASE');
-    return 'Diagnóstico: tela com ' + cru.length + ' caracteres; BASE na tela: ' + (p >= 0 ? 'sim' : 'não') +
-      '; canvas: ' + document.querySelectorAll('canvas').length + '; OCR: ' + (window.ScoutOCR ? 'ativo' : 'inativo') +
-      '; link: ' + (u ? 'sim' : 'não') +
-      (u ? '; página do atleta: ' + (info[u] || 'não buscada') + '; texto: ' + (amostra[u] || '-') : '');
+    var cru = lerTexto(), u = achaLink(cru), up = cru.toUpperCase().indexOf('VELOCIDADE');
+    var linhas = [], achou = false, amostraC = '';
+    CANV.slice().sort(function (p, q) { return (q.__scT || 0) - (p.__scT || 0); }).some(function (c) {
+      var r = dosCanvas(c);
+      if (r && r.rows.length) { achou = true; linhas = r.rows; return true; }
+    });
+    if (!achou) {
+      var maior = null;
+      CANV.forEach(function (c) {
+        var n = Object.keys(c.__scM || {}).length;
+        if (n && (!maior || n > maior.n)) maior = { n:n, c:c };
+      });
+      if (maior) {
+        var M = maior.c.__scM;
+        amostraC = Object.keys(M).map(function (k) { return M[k]; }).sort(function (p, q) { return p.y - q.y; })
+          .slice(0, 30).map(function (e) { return e.t + '@' + Math.round(e.x) + ',' + Math.round(e.y); }).join(' | ');
+      }
+    }
+    return 'Diagnóstico: o jogo desenhou ' + nChamadas + ' textos em ' + CANV.length + ' canvas; ' +
+      (achou ? 'tabela achada, linhas: ' + linhas.join(' || ') :
+        'tabela de atributos NÃO achada nos textos desenhados' + (amostraC ? ' (amostra: ' + amostraC + ')' : '')) +
+      '. Tela: ' + cru.length + ' caracteres; VELOCIDADE na tela: ' +
+      (up >= 0 ? 'sim, trecho: ' + cru.slice(up, up + 200).replace(/\n/g, ' ¶ ') : 'não') +
+      '; link: ' + (u ? 'sim; página: ' + (info[u] || 'não buscada') + '; dados no HTML: ' + (sonda[u] || '-') : 'não');
   }
   function refOf() {
     if (!s.vs) return TOP[s.pos];
@@ -152,7 +256,7 @@
   }
   function mostrarEspera() {
     barra.textContent = '';
-    el('div', 'font-weight:bold;margin-bottom:6px', 'Abra a ficha de quem você quer comparar (ou toque em COMPARTILHAR).', barra);
+    el('div', 'font-weight:bold;margin-bottom:6px', 'Abra a ficha de quem você quer comparar (toque em COMPARTILHAR).', barra);
     btn('Cancelar', function () { esperando = false; guardado = null; barra.style.display = 'none'; }, barra);
     barra.style.display = 'block';
   }
@@ -231,18 +335,16 @@
 
   botao.onclick = function () {
     barra.style.display = 'none';
-    var u = achaLink(lerTexto());
-    if (u && !cache[u]) buscar(u, true);
-    if (tratar(atual())) return;
+    if (tratar(atual(true))) return;
     abrir('Lendo a ficha...');
     var tent = 0, iv = setInterval(function () {
       tent++;
-      var r = atual();
+      var r = atual(true);
       if (r.q === 8) { clearInterval(iv); tratar(r); }
-      else if (tent > 14) {
+      else if (tent > 8) {
         clearInterval(iv);
         desenhar(s.lido ? 'Não achei uma ficha nova. Mostrando o último jogador lido. ' + diag() :
-          'Não achei BASE e IV. Abra o atleta (ou toque em COMPARTILHAR). ' + diag());
+          'Não achei BASE e IV. Abra o atleta e toque em COMPARTILHAR. ' + diag());
       }
     }, 700);
   };
@@ -250,7 +352,7 @@
   var ultimo = '';
   setInterval(function () {
     if (painel.style.display === 'block') return;
-    var r = atual();
+    var r = atual(false);
     if (r.q !== 8) { ultimo = ''; if (!esperando) barra.style.display = 'none'; return; }
     var chave = r.b.join() + r.i.join();
     if (chave === ultimo) return;
